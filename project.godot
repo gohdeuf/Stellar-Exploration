@@ -10,7 +10,8 @@ config_version=5
 
 [application]
 
-config/name="Star Trek Sandbox"
+config/name="Stellar Exploration"
+config/version="0.4.0-prerelease"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
@@ -24,6 +25,7 @@ StarNames="*res://scripts/autoload/StarNames.gd"
 PlanetClassDB="*res://scripts/autoload/PlanetClassDB.gd"
 SectorGenerator="*res://scripts/autoload/SectorGenerator.gd"
 InputSetup="*res://scripts/autoload/InputSetup.gd"
+BackgroundMusic="*res://scripts/autoload/BackgroundMusic.gd"
 
 [display]
 

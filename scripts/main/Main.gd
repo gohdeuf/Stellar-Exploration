@@ -34,6 +34,7 @@ func _on_singleplayer_requested() -> void:
 
 func _on_world_seed_confirmed(custom_seed_text: String, dialog: WorldSeedDialog) -> void:
 	GameDatabase.finish_new_world_setup(custom_seed_text)
+	BackgroundMusic.play_beginning_track()
 	dialog.queue_free()
 	if _start_menu != null:
 		_start_menu.hide_menu()
