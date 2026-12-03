@@ -57,12 +57,80 @@ func _create_tables() -> void:
 	var sql_sectors := "CREATE TABLE IF NOT EXISTS sectors (sector_id TEXT PRIMARY KEY, stations TEXT DEFAULT '[]', ships TEXT DEFAULT '[]', orbital_stations TEXT DEFAULT '[]', planet_resources TEXT DEFAULT '{}', planet_deuterium TEXT DEFAULT '{}')"
 	db.query(sql_sectors)
 
+	var sql_discovered_sectors := "CREATE TABLE IF NOT EXISTS discovered_sectors (sector_id TEXT PRIMARY KEY, discovered_at INTEGER NOT NULL)"
+	db.query(sql_discovered_sectors)
+
 	var sql_station_storage := "CREATE TABLE IF NOT EXISTS station_storage (station_id TEXT PRIMARY KEY, minerals REAL DEFAULT 0, hydrogen REAL DEFAULT 0, deuterium REAL DEFAULT 0, tritium REAL DEFAULT 0, antimatter REAL DEFAULT 0, durasteel REAL DEFAULT 0)"
 	db.query(sql_station_storage)
 
 	var sql_freighter_storage := "CREATE TABLE IF NOT EXISTS freighter_storage (freighter_id TEXT PRIMARY KEY, minerals REAL DEFAULT 0, hydrogen REAL DEFAULT 0, deuterium REAL DEFAULT 0, tritium REAL DEFAULT 0, antimatter REAL DEFAULT 0, durasteel REAL DEFAULT 0)"
 	db.query(sql_freighter_storage)
+
+	var sql_ai_knowledge := "CREATE TABLE IF NOT EXISTS ai_faction_knowledge (faction_id TEXT NOT NULL, behavior TEXT NOT NULL, observations INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (faction_id, behavior))"
+	db.query(sql_ai_knowledge)
+	var sql_ai_weights := "CREATE TABLE IF NOT EXISTS ai_faction_weights (faction_id TEXT PRIMARY KEY, weights TEXT NOT NULL, fitness REAL NOT NULL, updated_at INTEGER NOT NULL)"
+	db.query(sql_ai_weights)
 	_ensure_table_columns()
+
+func record_ai_observation(faction_id: String, behavior: String) -> void:
+	if not _db_ok or faction_id.strip_edges().is_empty():
+		return
+	var allowed_behaviors := [
+		"weapon_pse", "weapon_cascade_torpedo", "weapon_antimatter_torpedo",
+		"shield_enabled", "shield_disabled", "warp_escape",
+		"mine_planet", "mine_nebula",
+	]
+	if behavior not in allowed_behaviors:
+		push_error("GameDatabase: Unbekanntes KI-Verhaltensmerkmal '%s'." % behavior)
+		return
+	var safe_faction_id := faction_id.replace("'", "''")
+	db.query(
+		"INSERT INTO ai_faction_knowledge (faction_id, behavior, observations) VALUES ('%s', '%s', 1) " % [safe_faction_id, behavior]
+		+ "ON CONFLICT(faction_id, behavior) DO UPDATE SET observations = observations + 1"
+	)
+
+func get_ai_observations(faction_id: String) -> Dictionary:
+	if not _db_ok or faction_id.strip_edges().is_empty():
+		return {}
+	var safe_faction_id := faction_id.replace("'", "''")
+	db.query("SELECT behavior, observations FROM ai_faction_knowledge WHERE faction_id = '%s'" % safe_faction_id)
+	var observations: Dictionary = {}
+	for row in db.query_result:
+		observations[str(row.get("behavior", ""))] = int(row.get("observations", 0))
+	return observations
+
+func get_ai_weights(faction_id: String) -> Dictionary:
+	if not _db_ok or faction_id.strip_edges().is_empty():
+		return {}
+	var safe_faction_id := faction_id.replace("'", "''")
+	db.query("SELECT weights FROM ai_faction_weights WHERE faction_id = '%s'" % safe_faction_id)
+	if db.query_result.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(str(db.query_result[0].get("weights", "{}")))
+	if parsed is Dictionary:
+		return parsed
+	push_error("GameDatabase: Gespeicherte KI-Gewichte für '%s' sind ungültig." % faction_id)
+	return {}
+
+func save_ai_weights(faction_id: String, weights: Dictionary, fitness: float) -> bool:
+	if not _db_ok or faction_id.strip_edges().is_empty() or weights.is_empty():
+		push_error("GameDatabase: KI-Gewichte können nicht gespeichert werden.")
+		return false
+	var safe_faction_id := faction_id.replace("'", "''")
+	var weights_json := JSON.stringify(weights).replace("'", "''")
+	var sql := "INSERT INTO ai_faction_weights (faction_id, weights, fitness, updated_at) "
+	sql += "VALUES ('%s', '%s', %.8f, %d) " % [
+		safe_faction_id,
+		weights_json,
+		fitness,
+		Time.get_unix_time_from_system(),
+	]
+	sql += "ON CONFLICT(faction_id) DO UPDATE SET weights = excluded.weights, "
+	sql += "fitness = excluded.fitness, updated_at = excluded.updated_at"
+	if not db.query(sql):
+		push_error("GameDatabase: KI-Gewichte für '%s' konnten nicht gespeichert werden." % faction_id)
+		return false
+	return true
 
 func _ensure_table_columns() -> void:
 	if not _db_ok: return
@@ -340,6 +408,12 @@ func get_freighter_storage(freighter_id: String) -> Dictionary:
 		"durasteel":  float(row.get("durasteel", 0.0)),
 	})
 
+func has_freighter_storage(freighter_id: String) -> bool:
+	if not _db_ok:
+		return false
+	db.query("SELECT 1 FROM freighter_storage WHERE freighter_id = '%s'" % freighter_id.replace("'", "''"))
+	return not db.query_result.is_empty()
+
 func set_freighter_storage(freighter_id: String, cargo: Dictionary) -> void:
 	if not _db_ok: return
 	var storage := _resource_dict(cargo)
@@ -353,6 +427,35 @@ func set_freighter_storage(freighter_id: String, cargo: Dictionary) -> void:
 		storage["durasteel"]
 	]
 	db.query(sql)
+
+func save_npc_ship_state(sector_id: String, ship_data: Dictionary) -> void:
+	var ship_id := str(ship_data.get("ship_id", ""))
+	if sector_id.is_empty() or ship_id.is_empty():
+		return
+	var sector_data := load_sector_data(sector_id)
+	var ships: Array = sector_data.get("ships", [])
+	for index in range(ships.size()):
+		if str(ships[index].get("ship_id", "")) == ship_id:
+			ships[index] = ship_data
+			sector_data["ships"] = ships
+			save_sector_data(sector_id, sector_data)
+			return
+	ships.append(ship_data)
+	sector_data["ships"] = ships
+	save_sector_data(sector_id, sector_data)
+
+func mark_npc_ship_destroyed(sector_id: String, ship_id: String) -> void:
+	if sector_id.is_empty() or ship_id.is_empty():
+		return
+	var sector_data := load_sector_data(sector_id)
+	var ships: Array = sector_data.get("ships", [])
+	for ship_data in ships:
+		if str(ship_data.get("ship_id", "")) != ship_id:
+			continue
+		ship_data["destroyed"] = true
+		sector_data["ships"] = ships
+		save_sector_data(sector_id, sector_data)
+		return
 
 # ── Orbitalstationen ──────────────────────────────────────────────────────────
 func create_orbital_station(sector_id: String, orbit_id: String, planet_name: String,
@@ -431,6 +534,32 @@ func has_system(sector_id: String) -> bool:
 	if not _db_ok: return false
 	db.query("SELECT 1 FROM systems WHERE sector_id = '%s'" % sector_id)
 	return not db.query_result.is_empty()
+
+func mark_sector_discovered(sector_id: String) -> void:
+	if not _db_ok or sector_id.is_empty():
+		return
+	var safe_sector_id := sector_id.replace("'", "''")
+	db.query(
+		"INSERT OR IGNORE INTO discovered_sectors (sector_id, discovered_at) "
+		+ "VALUES ('%s', %d)" % [safe_sector_id, Time.get_unix_time_from_system()]
+	)
+
+func get_discovered_sector_ids() -> Array[String]:
+	var result: Array[String] = []
+	if not _db_ok:
+		return result
+	db.query("SELECT sector_id FROM discovered_sectors ORDER BY discovered_at, sector_id")
+	for row in db.query_result:
+		result.append(str(row.get("sector_id", "")))
+	return result
+
+func get_discovered_sector_revision() -> int:
+	if not _db_ok:
+		return 0
+	db.query("SELECT COUNT(*) AS sector_count FROM discovered_sectors")
+	if db.query_result.is_empty():
+		return 0
+	return int(db.query_result[0].get("sector_count", 0))
 
 # ── Sektor-Daten ──────────────────────────────────────────────────────────────
 func load_sector_data(sector_id: String) -> Dictionary:

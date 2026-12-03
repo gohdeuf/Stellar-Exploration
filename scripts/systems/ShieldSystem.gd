@@ -71,6 +71,8 @@ func intercept_torpedo() -> bool:
 
 	# Visueller Treffereffekt (Starkes Aufleuchten)
 	_trigger_hit_effect(1.0)
+	if _ship != null and _ship.has_method("play_torpedo_impact"):
+		_ship.call("play_torpedo_impact")
 
 	if integrity <= 0.0:
 		integrity = 0.0
@@ -88,6 +90,8 @@ func absorb_pse(raw_damage: float, delta: float) -> float:
 
 	# Kontinuierliches leichtes Flackern bei PSE-Dauerbeschuss
 	_trigger_hit_effect(0.4)
+	if _ship != null and _ship.has_method("play_pse_impact"):
+		_ship.call("play_pse_impact")
 
 	if integrity <= 0.0:
 		integrity = 0.0
@@ -99,6 +103,11 @@ func absorb_pse(raw_damage: float, delta: float) -> float:
 
 func toggle() -> void:
 	shield_active = not shield_active
+	if _ship != null:
+		AISystem.observe_player_behavior(
+			"shield_enabled" if shield_active else "shield_disabled",
+			_ship.global_position
+		)
 	_update_mesh_visibility()
 	if _hud != null:
 		var key: String = "shield.activated" if shield_active else "shield.deactivated"
