@@ -14,6 +14,7 @@ const HUD_MSG_INTERVAL := 0.3
 var ship: Node3D; var world_manager: WorldManager; var hud: SOINotification
 var _mining_planet: Planet = null
 var _persist_timer: float = 0.0; var _hud_timer: float = 0.0
+var _last_reported_mining_behavior := ""
 
 func setup(p_ship: Node3D, p_world_manager: WorldManager, p_hud: SOINotification) -> void:
 	ship = p_ship; world_manager = p_world_manager; hud = p_hud
@@ -29,8 +30,10 @@ func _handle_mining(delta: float) -> void:
 	var nearby_nebula: Dictionary = _find_nearby_nebula()
 	if not Input.is_action_pressed("mine_resource"):
 		if _mining_planet != null: _persist_mining(_mining_planet); _mining_planet = null
+		_last_reported_mining_behavior = ""
 		return
 	if nearby != null:
+		_report_mining_behavior("mine_planet")
 		_mining_planet = nearby
 		var cls: String  = _mining_planet.planet_data["class"]
 		var is_gas: bool = PlanetClassDB.classes[cls]["type"] == "gas"
@@ -56,6 +59,7 @@ func _handle_mining(delta: float) -> void:
 		if _persist_timer >= PERSIST_INTERVAL: _persist_timer=0.0; _persist_mining(_mining_planet)
 		return
 	if nearby_nebula.size() > 0:
+		_report_mining_behavior("mine_nebula")
 		var nebula: Dictionary = nearby_nebula
 		var strength: float = clampf(1.0 - float(nebula["_normalized_distance"]), 0.0, 1.0)
 		var h_gain: float = MINING_RATE_HYDROGEN * delta * strength
@@ -73,6 +77,13 @@ func _handle_mining(delta: float) -> void:
 			}))
 		return
 	if _mining_planet != null: _persist_mining(_mining_planet); _mining_planet = null
+	_last_reported_mining_behavior = ""
+
+func _report_mining_behavior(behavior: String) -> void:
+	if _last_reported_mining_behavior == behavior:
+		return
+	AISystem.observe_player_behavior(behavior, ship.global_position)
+	_last_reported_mining_behavior = behavior
 
 func _persist_mining(planet: Planet) -> void:
 	var coords    := WorldCoordinates.to_sector_coords(planet.global_position)
