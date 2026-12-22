@@ -19,6 +19,7 @@ var active_weapon: int = WeaponType.PSE
 var external_primary_fire: bool = false
 var _torpedo_cooldown: float = 0.0
 var _pse_beam: MeshInstance3D = null
+var _pse_learning_recorded := false
 var _hud: Node = null
 
 func setup(p_ship: Node3D, p_hud: Node = null) -> void:
@@ -37,7 +38,12 @@ func _process(delta: float) -> void:
 
 func _handle_pse(delta: float) -> void:
 	if (not Input.is_action_pressed("fire_primary") and not external_primary_fire) or active_weapon != WeaponType.PSE:
-		_hide_beam(); return
+		_hide_beam()
+		_pse_learning_recorded = false
+		return
+	if not _pse_learning_recorded:
+		AISystem.observe_player_behavior("weapon_pse", ship.global_position)
+		_pse_learning_recorded = true
 	if _pse_beam == null:
 		_pse_beam = _create_beam()
 		ship.add_child(_pse_beam)
@@ -78,9 +84,13 @@ func _fire_torpedo() -> void:
 			return
 		GameDatabase.spend_resource("antimatter", ANTIMATTER_COST)
 	_torpedo_cooldown = TORPEDO_COOLDOWN
+	var behavior := "weapon_cascade_torpedo" if active_weapon == WeaponType.CASCADE_TORPEDO else "weapon_antimatter_torpedo"
+	AISystem.observe_player_behavior(behavior, ship.global_position)
 	var dmg: float = ANTIMATTER_DAMAGE if active_weapon == WeaponType.ANTIMATTER_TORPEDO else CASCADE_DAMAGE
 	var t := Torpedo.new()
 	t.damage = dmg; t.speed = TORPEDO_SPEED
+	t.owner_ship = ship
+	t.target_group = &"npc_ships"
 	var parent: Node = ship.get_parent()
 	if parent == null: return
 	parent.add_child(t)

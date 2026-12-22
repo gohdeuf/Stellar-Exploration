@@ -28,6 +28,25 @@ func set_nebula_shader(shader: Shader) -> void:
 func get_sector_container(sector_id: String) -> Node3D:
 	return _loaded_sectors.get(sector_id, null)
 
+func is_position_in_nebula(position: Vector3) -> bool:
+	for sector_id in _loaded_sectors:
+		var container: Node3D = _loaded_sectors[sector_id]
+		for child in container.get_children():
+			if not child is FogVolume:
+				continue
+			var volume := child as FogVolume
+			var radii: Vector3 = volume.size * 0.5
+			if radii.x <= 0.0 or radii.y <= 0.0 or radii.z <= 0.0:
+				continue
+			var local_position: Vector3 = volume.global_transform.affine_inverse() * position
+			var normalized_position := Vector3(
+				local_position.x / radii.x,
+				local_position.y / radii.y,
+				local_position.z / radii.z)
+			if normalized_position.length_squared() <= 1.0:
+				return true
+	return false
+
 func _process(_delta: float) -> void:
 	if player == null: return
 	var coords: Vector3i  = WorldCoordinates.to_sector_coords(player.global_position)
@@ -45,10 +64,12 @@ func _on_sector_changed(center_sector_id: String) -> void:
 	for id in _loaded_sectors.keys():
 		if not needed_set.has(id): to_unload.append(id)
 	for id in to_unload: _unload_sector(id)
+	_ensure_faction_ship(center_sector_id)
 
 func _load_sector(sector_id: String) -> void:
 	var container := Node3D.new(); container.name = sector_id
 	add_child(container); _loaded_sectors[sector_id] = container
+	GameDatabase.mark_sector_discovered(sector_id)
 	var system: Dictionary = SectorGenerator.ensure_sector_generated(sector_id)
 	_add_sector_nebula(container, sector_id)
 	if system.is_empty(): return
@@ -94,11 +115,81 @@ func _load_sector(sector_id: String) -> void:
 			part_inst.position = Vector3(
 				float(pd2.get("off_x",0.0)), float(pd2.get("off_y",0.0)), float(pd2.get("off_z",0.0)))
 
-	for sh in sector_save.get("ships", []):
-		var npc := npc_ship_scene.instantiate(); container.add_child(npc)
+	var saved_ships: Array = sector_save.get("ships", [])
+	var migrated_ships := false
+	var territory_faction := AISystem.get_faction_for_sector(sector_id)
+	for ship_index in range(saved_ships.size()):
+		var sh: Dictionary = saved_ships[ship_index]
+		if not sh.has("ship_id") or not sh.has("npc_role"):
+			if not sh.has("ship_id"):
+				sh["ship_id"] = "%s_npc_%d" % [sector_id, ship_index]
+			sh["npc_role"] = "faction_ship"
+			saved_ships[ship_index] = sh
+			migrated_ships = true
+		elif str(sh.get("npc_role", "")) == "hostile":
+			sh["npc_role"] = "faction_ship"
+			migrated_ships = true
+		var saved_faction := str(sh.get("faction_id", ""))
+		if saved_faction.is_empty() or (
+			saved_faction == "frontier_raiders" and territory_faction != "frontier_raiders"
+		):
+			sh["faction_id"] = territory_faction
+			migrated_ships = true
+		saved_ships[ship_index] = sh
+		if bool(sh.get("destroyed", false)):
+			continue
+		var npc := npc_ship_scene.instantiate() as NPCShip
+		npc.faction_id = territory_faction if saved_faction.is_empty() else str(sh["faction_id"])
+		npc.ship_id = str(sh.get("ship_id", "%s_npc_%d" % [sector_id, ship_index]))
+		npc.sector_id = sector_id
+		npc.sensor_range = float(sh.get("sensor_range", npc.sensor_range))
+		npc.hull_type = int(sh.get("hull_type", npc.hull_type))
+		npc.max_health = float(sh.get("max_health", npc.max_health))
+		npc.health = float(sh.get("health", npc.health))
+		container.add_child(npc)
 		var npc_world_position := Vector3(
 			float(sh.get("pos_x",0)), float(sh.get("pos_y",0)), float(sh.get("pos_z",0)))
 		npc.global_position = WorldCoordinates.to_local_position(npc_world_position)
+	if migrated_ships:
+		sector_save["ships"] = saved_ships
+		GameDatabase.save_sector_data(sector_id, sector_save)
+
+func _ensure_faction_ship(sector_id: String) -> void:
+	var system := SectorGenerator.ensure_sector_generated(sector_id)
+	if system.is_empty():
+		return
+	var sector_data := GameDatabase.load_sector_data(sector_id)
+	for saved_ship in sector_data.get("ships", []):
+		if str(saved_ship.get("npc_role", "")) in ["hostile", "faction_ship"]:
+			return
+	var container := _loaded_sectors.get(sector_id) as Node3D
+	if container == null:
+		return
+
+	var ship_id := "patrol_%s" % sector_id
+	var faction_id := AISystem.get_faction_for_sector(sector_id)
+	var hull_type := posmod(SECTOR_UTILS.seed_for_sector(GameDatabase.world_seed, ship_id), 3)
+	var spawn_position: Vector3 = system.get("position", Vector3.ZERO) + Vector3(700.0, 300.0, 0.0)
+	var npc := npc_ship_scene.instantiate() as NPCShip
+	npc.faction_id = faction_id
+	npc.ship_id = ship_id
+	npc.sector_id = sector_id
+	npc.hull_type = hull_type
+	npc.sensor_range = NPCShip.SENSOR_RANGE_DEFAULT
+	container.add_child(npc)
+	npc.global_position = WorldCoordinates.to_local_position(spawn_position)
+	GameDatabase.add_ship(sector_id, {
+		"ship_id": ship_id,
+		"npc_role": "faction_ship",
+		"faction_id": npc.faction_id,
+		"sensor_range": npc.sensor_range,
+		"hull_type": npc.hull_type,
+		"health": npc.health,
+		"max_health": npc.max_health,
+		"pos_x": spawn_position.x,
+		"pos_y": spawn_position.y,
+		"pos_z": spawn_position.z,
+	})
 
 func _add_sector_nebula(container: Node3D, sector_id: String) -> void:
 	var nebulae: Array[Dictionary] = SectorGenerator.get_sector_nebulae(sector_id)
@@ -148,6 +239,7 @@ func _instantiate_station_part(part_type: String) -> Node3D:
 func _unload_sector(sector_id: String) -> void:
 	var container: Node3D = _loaded_sectors.get(sector_id)
 	if container == null: return
+	_save_sector_npc_ships(container)
 	_save_sector_planet_resources(sector_id, container)
 	_save_orbital_station_angles(sector_id, container)
 	container.queue_free(); _loaded_sectors.erase(sector_id)
@@ -170,5 +262,11 @@ func save_all_sector_resources() -> void:
 	for sector_id in _loaded_sectors.keys():
 		var container: Node3D = _loaded_sectors[sector_id]
 		if container == null: continue
+		_save_sector_npc_ships(container)
 		_save_sector_planet_resources(sector_id, container)
 		_save_orbital_station_angles(sector_id, container)
+
+func _save_sector_npc_ships(container: Node3D) -> void:
+	for child in container.get_children():
+		if child is NPCShip:
+			(child as NPCShip).save_state()

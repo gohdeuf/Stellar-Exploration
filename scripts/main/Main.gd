@@ -14,6 +14,8 @@ var _pause_menu: PauseMenu
 var _save_timer:   float = 0.0
 
 func _ready() -> void:
+	if AISystem.run_headless_training_if_requested():
+		return
 	_show_start_menu()
 
 func _show_start_menu() -> void:
@@ -63,6 +65,7 @@ func _start_game() -> void:
 
 	world_manager = WorldManager.new(); add_child(world_manager); world_manager.set_player(ship)
 	world_manager.set_nebula_shader(load("res://assets/world/shader/nebula.gdshader") as Shader)
+	ship.setup_audio(world_manager)
 	soi_tracker   = SOITracker.new();   add_child(soi_tracker);   soi_tracker.set_player(ship)
 
 	_soi_notif = SOINotification.new(); add_child(_soi_notif)

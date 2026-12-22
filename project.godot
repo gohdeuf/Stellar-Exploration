@@ -19,6 +19,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 
 Locale="*res://scripts/autoload/Locale.gd"
 GameDatabase="*res://scripts/autoload/GameDatabase.gd"
+AISystem="*res://scripts/ai/AIController.gd"
 SectorUtils="*res://scripts/autoload/SectorUtils.gd"
 WorldCoordinates="*res://scripts/autoload/WorldCoordinates.gd"
 StarNames="*res://scripts/autoload/StarNames.gd"

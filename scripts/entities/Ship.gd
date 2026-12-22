@@ -9,11 +9,13 @@ const BOOST_MULTIPLIER       := 3.0
 
 @export var speed: float              = DEFAULT_SPEED
 @export var rotation_speed_deg: float = DEFAULT_ROTATION_SPEED
+@export_file("*.ogg", "*.mp3", "*.wav") var engine_sound_path := ShipAudio.ENGINE_SOUND_PATH
 
 var _weapon_system: WeaponSystem = null
 var _warp_drive:    WarpDrive    = null
 var _crew_system:   CrewSystem   = null
 var _shield_system: ShieldSystem = null
+var _ship_audio: ShipAudio
 var _health: float = 1000.0
 var _max_health: float = 1000.0
 var engine_enabled: bool = true
@@ -45,8 +47,23 @@ func _apply_orbit_carry() -> void:
 func _ready() -> void:
 	add_to_group("player_ship")
 	_build_model()
+	_ship_audio = ShipAudio.new()
+	_ship_audio.engine_sound_path = engine_sound_path
+	add_child(_ship_audio)
 	global_position = WorldCoordinates.to_local_position(GameDatabase.player_position)
 	quaternion      = GameDatabase.player_rotation
+
+func setup_audio(world_manager: Node) -> void:
+	if _ship_audio != null:
+		_ship_audio.set_world_manager(world_manager)
+
+func play_torpedo_impact() -> void:
+	if _ship_audio != null:
+		_ship_audio.play_torpedo_impact()
+
+func play_pse_impact() -> void:
+	if _ship_audio != null:
+		_ship_audio.play_pse_impact()
 
 func init_systems(weapon_sys: WeaponSystem, warp_drv: WarpDrive, crew_sys: CrewSystem, shield_sys: ShieldSystem = null) -> void:
 	_weapon_system = weapon_sys

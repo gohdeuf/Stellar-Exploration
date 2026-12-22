@@ -42,6 +42,7 @@ func _engage_warp() -> void:
 	GameDatabase.spend_resource("deuterium",  WARP_ENGAGE_DEU_COST)
 	GameDatabase.spend_resource("antimatter", WARP_ENGAGE_AM_COST)
 	is_warping = true; _fuel_debt = 0.0; _am_debt = 0.0
+	AISystem.observe_player_behavior("warp_escape", ship.global_position)
 	_rings.clear()
 	_warp_effect = _create_warp_effect()
 	ship.add_child(_warp_effect)

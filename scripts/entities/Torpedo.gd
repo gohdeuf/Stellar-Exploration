@@ -4,6 +4,8 @@ extends Node3D
 var damage: float = 200.0
 var speed: float  = 350.0
 var lifetime: float = 6.0
+var owner_ship: Node3D
+var target_group: StringName
 var _age: float = 0.0
 var _direction: Vector3 = Vector3.ZERO
 
@@ -36,23 +38,27 @@ func _process(delta: float) -> void:
 		_direction = -global_transform.basis.z
 	global_position += _direction * speed * delta
 
-	# ── Spieler-Treffer (mit Schild-Check) ─────────────────────────────────────
-	var player_ship := get_tree().get_first_node_in_group("player_ship")
-	if player_ship != null and global_position.distance_to(player_ship.global_position) < 6.0:
-		var shield: ShieldSystem = player_ship.get_meta("shield_system", null)
-		if shield != null and shield.intercept_torpedo():
-			_explode()
-			return
-		if player_ship.has_method("take_damage"):
-			player_ship.take_damage(damage)
-		_explode()
-		return
-
-	# ── NPC-Treffer ────────────────────────────────────────────────────────────
-	for npc in get_tree().get_nodes_in_group("npc_ships"):
-		if global_position.distance_to(npc.global_position) < 6.0:
-			if npc.has_method("take_damage"):
-				npc.take_damage(damage)
+	var groups: Array[StringName] = []
+	if target_group.is_empty():
+		groups.append(&"player_ship")
+		groups.append(&"npc_ships")
+	else:
+		groups.append(target_group)
+	for group_name in groups:
+		for target in get_tree().get_nodes_in_group(group_name):
+			if not is_instance_valid(target) or target == owner_ship:
+				continue
+			if global_position.distance_to(target.global_position) >= 6.0:
+				continue
+			if target.is_in_group("player_ship"):
+				var shield: ShieldSystem = target.get_meta("shield_system", null)
+				if shield != null and shield.intercept_torpedo():
+					_explode()
+					return
+				if target.has_method("play_torpedo_impact"):
+					target.call("play_torpedo_impact")
+			if target.has_method("take_damage"):
+				target.take_damage(damage)
 			_explode()
 			return
 
