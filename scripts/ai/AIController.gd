@@ -92,22 +92,28 @@ func _ready() -> void:
 func run_headless_training_if_requested() -> bool:
 	if "--train-ai" not in OS.get_cmdline_user_args():
 		return false
+	var failure_message := ""
 	if DisplayServer.get_name() != "headless":
-		return _fail_headless_training("Start training with the --headless option.")
-	if TRAINING_ENABLED != 1:
-		return _fail_headless_training("TRAINING_ENABLED is 0; enable it before training.")
-	if _lua_state == null or _utility == null:
-		return _fail_headless_training("Lua utility AI is not initialized.")
+		failure_message = "Start training with the --headless option."
+	elif TRAINING_ENABLED != 1:
+		failure_message = "TRAINING_ENABLED is 0; enable it before training."
+	elif _lua_state == null or _utility == null:
+		failure_message = "Lua utility AI is not initialized."
+	else:
+		failure_message = _run_faction_training()
+	if not failure_message.is_empty():
+		_fail_headless_training(failure_message)
+	else:
+		get_tree().quit(0)
+	return true
 
+func _run_faction_training() -> String:
 	var trainer_result: Variant = _lua_state.do_file(TRAINER_SCRIPT_PATH)
-	if trainer_result is LuaError:
-		return _fail_headless_training("Failed to load trainer.lua: %s" % trainer_result.message)
-	if not trainer_result is LuaTable:
-		return _fail_headless_training("trainer.lua did not return a Lua table.")
+	if trainer_result is LuaError or not trainer_result is LuaTable:
+		return "Failed to load a valid trainer.lua module."
 	var train_function: Variant = (trainer_result as LuaTable).get("train")
 	if not train_function is LuaFunction:
-		return _fail_headless_training("trainer.lua has no train function.")
-
+		return "trainer.lua has no train function."
 	var factions := [OUTER_FACTION_2_ID, OUTER_FACTION_3_ID, OUTER_FACTION_4_ID]
 	for index in range(factions.size()):
 		var faction_id: String = factions[index]
@@ -120,34 +126,27 @@ func run_headless_training_if_requested() -> bool:
 			TRAINING_GENERATIONS,
 			training_seed
 		)
-		if run_result is LuaError:
-			return _fail_headless_training(
-				"Training failed for %s: %s" % [faction_id, run_result.message]
-			)
-		if not run_result is LuaTable:
-			return _fail_headless_training("Trainer returned invalid results for %s." % faction_id)
-
+		if run_result is LuaError or not run_result is LuaTable:
+			return "Trainer returned invalid results for %s." % faction_id
 		var result_table := run_result as LuaTable
 		var weights_result: Variant = result_table.get("weights")
 		if not weights_result is LuaTable:
-			return _fail_headless_training("Trainer returned invalid weights for %s." % faction_id)
+			return "Trainer returned invalid weights for %s." % faction_id
 		var weights := (weights_result as LuaTable).to_dictionary()
-		var fitness := float(result_table.get("fitness", 0.0))
+		var fitness_value: Variant = result_table.get("fitness")
+		var fitness := float(fitness_value) if fitness_value != null else 0.0
 		if not GameDatabase.save_ai_weights(faction_id, weights, fitness):
-			return _fail_headless_training("Could not save trained weights for %s." % faction_id)
+			return "Could not save trained weights for %s." % faction_id
 		_weights_by_faction[faction_id] = weights
 		print(
 			"AI training complete: faction=%s fitness=%.4f generations=%d"
 			% [faction_id, fitness, TRAINING_GENERATIONS]
 		)
+	return ""
 
-	get_tree().quit(0)
-	return true
-
-func _fail_headless_training(message: String) -> bool:
+func _fail_headless_training(message: String) -> void:
 	push_error("AISystem: " + message)
 	get_tree().quit(1)
-	return true
 
 func _get_faction_weights(faction_id: String) -> Dictionary:
 	if not _weights_by_faction.has(faction_id):
@@ -194,32 +193,32 @@ func get_tactical_priorities(observer: Node3D) -> Dictionary:
 
 func choose_tactic(observer: NPCShip, distance: float, alignment: float,
 		target_shield_active: bool, target_hull_ratio: float, target_warping: bool) -> String:
+	var tactic := "hold"
 	if not is_instance_valid(observer):
 		push_error("AISystem: Tactical decisions require a valid NPC observer.")
-		return "hold"
-	if is_faction_peaceful(observer.faction_id):
-		return "evade" if observer.is_under_attack() else "hold"
-	if _utility == null:
+	elif is_faction_peaceful(observer.faction_id):
+		tactic = "evade" if observer.is_under_attack() else "hold"
+	elif _utility == null:
 		push_error("AISystem: Lua utility AI is not initialized.")
-		return "hold"
-	var choose: Variant = _utility.get("choose_tactic")
-	if not choose is LuaFunction:
-		push_error("AISystem: Lua utility AI has no choose_tactic function.")
-		return "hold"
-	var result: Variant = (choose as LuaFunction).invoke(
-		observer,
-		distance,
-		alignment,
-		target_shield_active,
-		target_hull_ratio,
-		target_warping,
-		get_tactical_priorities(observer),
-		_get_faction_weights(observer.faction_id)
-	)
-	if result is LuaError:
-		push_error("AISystem: Tactical decision failed: %s" % result.message)
-		return "hold"
-	if not result is String:
-		push_error("AISystem: Lua utility AI returned an invalid tactical decision.")
-		return "hold"
-	return result
+	else:
+		var choose: Variant = _utility.get("choose_tactic")
+		if not choose is LuaFunction:
+			push_error("AISystem: Lua utility AI has no choose_tactic function.")
+		else:
+			var result: Variant = (choose as LuaFunction).invoke(
+				observer,
+				distance,
+				alignment,
+				target_shield_active,
+				target_hull_ratio,
+				target_warping,
+				get_tactical_priorities(observer),
+				_get_faction_weights(observer.faction_id)
+			)
+			if result is LuaError:
+				push_error("AISystem: Tactical decision failed: %s" % result.message)
+			elif not result is String:
+				push_error("AISystem: Lua utility AI returned an invalid tactical decision.")
+			else:
+				tactic = result
+	return tactic

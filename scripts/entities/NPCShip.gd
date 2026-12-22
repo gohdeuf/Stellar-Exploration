@@ -89,7 +89,7 @@ func _process(delta: float) -> void:
 			_fire_pse(player, to_target, distance, delta)
 		"attack_torpedo":
 			_hide_pse_beam()
-			_fire_torpedo(player, to_target, distance)
+			_fire_torpedo(to_target, distance)
 		_:
 			_hide_pse_beam()
 
@@ -144,14 +144,14 @@ func _fire_pse(player: Node3D, to_target: Vector3, distance: float, delta: float
 	if float(cargo.get("deuterium", 0.0)) < _pse_fuel_debt:
 		_pse_fuel_debt = 0.0
 		_hide_pse_beam()
-		_fire_torpedo(player, to_target, distance)
+		_fire_torpedo(to_target, distance)
 		return
 	var fuel_to_spend := int(_pse_fuel_debt)
 	if fuel_to_spend > 0:
 		if not _spend_cargo("deuterium", fuel_to_spend):
 			_pse_fuel_debt = 0.0
 			_hide_pse_beam()
-			_fire_torpedo(player, to_target, distance)
+			_fire_torpedo(to_target, distance)
 			return
 		_pse_fuel_debt -= float(fuel_to_spend)
 
@@ -163,7 +163,7 @@ func _fire_pse(player: Node3D, to_target: Vector3, distance: float, delta: float
 	if player.has_method("take_damage"):
 		player.take_damage(raw_damage)
 
-func _fire_torpedo(player: Node3D, to_target: Vector3, distance: float) -> void:
+func _fire_torpedo(to_target: Vector3, distance: float) -> void:
 	if _torpedo_cooldown > 0.0 or distance > TORPEDO_RANGE:
 		return
 	if to_target.length_squared() <= 0.001 or (-global_transform.basis.z).dot(to_target.normalized()) < 0.94:
